@@ -79,9 +79,32 @@ _IMAGE_B64 = (
 OUTPUT_PATH = Path("/output/entry.png")
 
 
+# Expected properties of the embedded picture, used for an integrity
+# check after decoding so a truncated or corrupted payload fails
+# loudly instead of writing a broken image for the harness to judge.
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_EXPECTED_PNG_BYTES = 2319110
+
+
 def entry_png_bytes() -> bytes:
-    """Decode the embedded base64 payload back into PNG bytes."""
-    return base64.b64decode(_IMAGE_B64)
+    """Decode the embedded base64 payload back into PNG bytes.
+
+    Verifies the PNG signature and the exact expected byte length
+    before returning, raising SystemExit with a clear message if
+    either check fails.
+    """
+    data = base64.b64decode(_IMAGE_B64)
+    if not data.startswith(_PNG_SIGNATURE):
+        raise SystemExit(
+            "embedded payload is not a PNG: bad file signature "
+            f"(first bytes: {data[:8]!r})"
+        )
+    if len(data) != _EXPECTED_PNG_BYTES:
+        raise SystemExit(
+            "embedded PNG integrity check failed: expected "
+            f"{_EXPECTED_PNG_BYTES} bytes, decoded {len(data)} bytes"
+        )
+    return data
 
 
 def write_entry(destination: Path = OUTPUT_PATH) -> Path:
@@ -95,10 +118,28 @@ def write_entry(destination: Path = OUTPUT_PATH) -> Path:
     return destination
 
 
+def png_dimensions(data: bytes) -> tuple[int, int]:
+    """Read (width, height) from a PNG's IHDR chunk.
+
+    The IHDR chunk always comes first: after the 8-byte signature
+    there is a 4-byte chunk length and the literal b"IHDR", then
+    width and height as big-endian 32-bit integers at bytes 16-24.
+    """
+    if len(data) < 24 or data[12:16] != b"IHDR":
+        raise SystemExit("embedded PNG is missing its IHDR chunk")
+    width = int.from_bytes(data[16:20], "big")
+    height = int.from_bytes(data[20:24], "big")
+    return width, height
+
+
 def main() -> int:
     """Entry point: materialize /output/entry.png and say so."""
     written = write_entry()
-    print(f"wrote {written} ({written.stat().st_size} bytes)")
+    width, height = png_dimensions(entry_png_bytes())
+    print(
+        f"wrote {written} ({written.stat().st_size} bytes, "
+        f"{width}x{height} PNG)"
+    )
     return 0
 
 
